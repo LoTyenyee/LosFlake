@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@v12
+      - run: nix flake check
+      - name: Check each standalone sub-flake
+        run: |
+          for f in pkgs/*/flake.nix; do
+            d="$(dirname "$f")"
+            [ "$d" = "pkgs/_template" ] && continue
+            echo "== $d =="
+            nix flake check "$d"
+          done

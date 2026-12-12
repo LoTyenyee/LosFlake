@@ -1,0 +1,135 @@
+# AGENTS.md — LosFlake 仓库指南（给 AI 代理）
+
+这是一个个人维护的 flake 软件合辑仓库：一个总仓库收录多个各自 flake
+化的软件，根目录本身即总 flake（`github:LoTyenyee/LosFlake`）。
+本文件只写**仓库整体的流程与规则**，供代理动手前阅读；
+单个软件的具体信息不写在这里，按下方文档分工归档。
+
+## 文档分工（先分清写到哪里）
+
+| 文件 | 面向 | 写什么 |
+| --- | --- | --- |
+| `README.md`（根） | 人 | 仓库整体介绍、收录索引、通用安装/开发方式 |
+| `AGENTS.md`（根，本文件） | AI 代理 | 仓库级流程与规则：目录约定、加包/升级流程、打包规范、审计清单、验证命令 |
+| `pkgs/<name>/AGENTS.md` | AI 代理 | **单个软件的专属信息**：上游链接、打包方式、版本、已知问题与绕法、使用注意事项 |
+| `pkgs/<name>/package.nix` 头部注释 | 维护者 | 与打包实现紧密相关的怪癖（为什么这样写、升级时改哪里） |
+
+原则：根文档不写任何单个包的细节；发现某包的问题，先写进它的
+`pkgs/<name>/AGENTS.md`（必要时同步一份简短注释到其 `package.nix` 头部），
+只有上升为仓库级规律的经验才泛化后写进本文件。
+
+## 目录结构
+
+```
+flake.nix / flake.lock          # 总入口：packagePaths 注册表聚合所有包
+pkgs/
+  _template/{package.nix,flake.nix}   # 新包模板，不参与构建
+  <name>/package.nix            # 打包文件（callPackage 风格）
+  <name>/flake.nix              # 独立子 flake，可单独安装（?dir=pkgs/<name>）
+  <name>/flake.lock             # 子 flake 的 lock，必须提交（与根 lock 同步）
+  <name>/AGENTS.md              # 该软件的说明与已知问题（给代理看，见文档分工）
+scripts/new-pkg.sh              # 从模板新建包：./scripts/new-pkg.sh <name>
+.github/workflows/ci.yml        # push 时 nix flake check（根 + 各子 flake）
+```
+
+## 铁律
+
+1. **新建文件先 `git add`**：Nix 的 git flake 只看已跟踪文件，没加的文件会报
+   "not tracked by Git" 或被静默忽略。改完文件、跑 nix 命令前先 `git add -A`。
+2. **不要用 `sudo nix`**：会把 `~/.cache/nix` 弄成 root 属主，之后普通用户跑 nix
+   报 `Permission denied ... fetcher-locks`。遇此问题：
+   `sudo chown -R $USER ~/.cache/nix`（修一次即可），GUI 程序尤其不要 sudo（会丢显示授权）。
+3. **不要提交 `result` 符号链接**（已在 .gitignore），构建产物用完删除。
+4. **不要主动 push**：推送由仓库所有者手动进行（仓库为
+   `github.com/LoTyenyee/LosFlake`）。文档示例里写这个实际地址即可；
+   若所有者改名，同步更新各文档中的地址。需要提交时只做本地 commit，
+   并在回复中报告 commit hash。
+5. **flakes 需要 lock**：根 `flake.lock` 和每个子目录的 `flake.lock` 都提交；
+   没有 lock 时解析分支（如 `nixos-unstable`）要访问 GitHub API，易被限流（403）。
+   根目录 `nix flake update` 后，把新的根 lock 同步到各子目录：
+   `cp flake.lock pkgs/<name>/flake.lock`（各子 flake 的 inputs 与根一致时）。
+
+## 新增 / 升级一个软件
+
+新增：
+
+```bash
+./scripts/new-pkg.sh <name>              # 生成 pkgs/<name>/{package.nix,flake.nix}
+# 1. 编辑 pkgs/<name>/package.nix（规范见下）
+# 2. 根 flake.nix 的 packagePaths 里加一行：<name> = ./pkgs/<name>/package.nix;
+# 3. 写 pkgs/<name>/AGENTS.md（该包的全部专属信息）
+# 4. 根 README.md 收录表加一行（仅名称、一句话说明、链接到其 AGENTS.md）
+# 5. 子 flake lock：cp flake.lock pkgs/<name>/flake.lock
+git add -A
+nix fmt
+nix build .#<name> && nix flake check
+```
+
+升级已有包：改 `version` 与 `hash`（hash 可查上游 Release 页的官方 sha256，
+或先填构建报错给出的 `sha256-...`），同步更新该包 AGENTS.md 中的版本说明；
+根 README 如版本号有体现一并更新。通用规则（注册表、lock 同步、格式化、
+验证）与新增时相同，不要把该包的升级细节写进根文档。
+
+## 打包规范
+
+- `package.nix` 用 `callPackage` 风格：依赖写成函数参数由 nixpkgs 自动注入。
+- 获取 hash：先填预期值，`nix build` 报错里会给出正确的 `sha256-...`，复制回去即可；
+  二进制包用 `fetchurl` + `hash`，无构建系统时可用 `writeShellScriptBin` / 解包路径。
+- **必须有 `meta.mainProgram`**，根 flake 的 `apps` 靠它生成（`nix run` 入口）。
+- 平台受限的包必须写 `meta.platforms`（如 `[ "x86_64-linux" ]`）：
+  根 flake 的 `checks` 会按它过滤，不在支持平台上构建；上游无对应平台产物时不要假装支持。
+- 优先源码构建；确实成本过高（nightly 工具链、复杂前端构建链等）时允许重打包官方二进制
+  （.deb/AppImage），但要在该包的 `package.nix` 头部注释和其 `AGENTS.md` 里写明：
+  原因、上游链接、当前版本、升级方法（改哪两行）。
+- 没有用上的依赖不要留在 buildInputs 里：二进制不链接、源码不调用的包不要声明。
+  审计方法见下节；删依赖前确认重新构建后 `ldd` 仍无 `not found`。
+- 每个包的怪癖和绕法写进该包的 `AGENTS.md`（实现层细节可再同步一份到
+  `package.nix` 头部注释），不要只留在聊天记录里，也不要写进根文档。
+
+## 重打包应用的依赖审计清单（逐项过）
+
+以官方 .deb/AppImage 等重打包 GUI 应用时，`ldd` 全绿 ≠ 能用。必须额外检查：
+
+1. **NEEDED 库**：`readelf -d` 列出全部，逐项在 buildInputs 里有对应包（autoPatchelfHook）。
+2. **GIO 模块**：TLS 后端（如 `glib-networking` 的 `libgiognutls.so`）、代理模块、dconf 设置后端。
+   缺 TLS 后端时 WebKit 的 https 资源（图片等）全挂，但后端自己用 rustls 的请求不受影响——
+   症状具有欺骗性（文字正常、图片破图）。这类模块靠 `wrapGAppsHook3` 写进包装脚本的
+   `GIO_EXTRA_MODULES`（前提是对应包在 buildInputs 里）。
+3. **dlopen 的库**：`strings <二进制> | grep '\.so'`，关注 ICU、OpenSSL、zlib 等运行时
+   dlopen 的库；非 FHS 的系统上找不到系统路径，需在包装器里给 `LD_LIBRARY_PATH`。
+4. **子进程继承**：被主程序拉起的外部工具（安装器、脚本、游戏本体等）继承包装环境。
+   - 若子进程是 .NET 程序：评估 ICU 可用性；`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`
+     可绕过 ICU 版本不兼容（nixpkgs 的 ICU 可能超出目标 .NET 版本支持范围，
+     光给路径仍可能加载失败）。先确认它是否自带运行时（如包内 piton/dotnet），
+     自带则不要再额外声明系统级 dotnet 依赖。
+   - 外部命令工具（打开浏览器/文件夹、查系统设置等，如 `xdg-open`、`gdbus`、`gsettings`）：
+     确认是靠系统 PATH 还是应在包装器 `PATH` 前缀里补对应包（`xdg-utils`、`glib` 的 bin 等）；
+     顺手检查源码里所有 `Command::new(...)`，且确认缺失时上游是优雅降级还是硬失败。
+5. **WebKit 媒体**：页面内视频/iframe 播放需要 GStreamer 插件路径
+   （`gst-plugins-base/good`、`gst-libav` 等），`wrapGAppsHook3` 会写
+   `GST_PLUGIN_SYSTEM_PATH`（前提是插件包在 buildInputs 里）。纯图片/文本界面可不加，
+   但要意识到这是个缺口并在该包 AGENTS.md 里注明。
+6. **验证方法**：构建后看包装脚本实际注入了哪些变量；干净环境启动
+   （`env -u LD_LIBRARY_PATH -u NIX_LD_LIBRARY_PATH`，保留显示会话变量）；
+   GUI 问题可看 WebKit 缓存目录是否有新缓存、网络进程 `/proc/<pid>/maps`
+   是否加载了对应模块；修复前后用同一方法对比再下结论。
+
+## 验证命令
+
+```bash
+nix fmt                                   # 格式化整棵树（formatter = nixfmt-tree）
+nix flake check                           # 根 check（当前平台支持的包）
+nix build .#<name> && ./result/bin/<mainProgram>
+nix build ./pkgs/<name>#<name>            # 子 flake 独立验证
+ldd result/bin/.<wrapped-bin> | grep "not found"   # 应为空
+```
+
+CI 在 GitHub 上跑同样的根 check + 每个子 flake 的 check；本地改完以上命令至少过一遍。
+
+## 提交约定
+
+- 提交信息用简短祈使句，通用格式 `<pkg>: <动作>` 或 `docs:` / `init:` 等前缀，
+  一次提交只做一件事（如 `add <pkg>`、`<pkg>: fix <问题>`、`<pkg>: bump to x.y.z`）。
+- 提交前 `git status` 确认无 `result` 等产物；commit 后在回复里报告 hash，
+  提醒所有者推送（见铁律 4）。
+- 文档语言为中文；根 README 只写仓库整体信息，改动说明细节优先更新对应包的 AGENTS.md。

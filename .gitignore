@@ -1,0 +1,5 @@
+result
+result-*
+.direnv/
+.vscode/
+# 各 flake.lock（根 + 子目录独立 flake）都要提交：没有 lock 时解析分支需访问 GitHub API，易限流
