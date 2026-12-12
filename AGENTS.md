@@ -48,6 +48,9 @@ scripts/new-pkg.sh              # 从模板新建包：./scripts/new-pkg.sh <nam
    没有 lock 时解析分支（如 `nixos-unstable`）要访问 GitHub API，易被限流（403）。
    根目录 `nix flake update` 后，把新的根 lock 同步到各子目录：
    `cp flake.lock pkgs/<name>/flake.lock`（各子 flake 的 inputs 与根一致时）。
+   lock 的 `narHash` 只能由 `nix flake lock` 根据真实下载生成/校验，**不要手工拼、
+   不要从本机 store 里已有的源码目录抄**：渠道 tarball 与 GitHub tarball 的文件集不同、
+   NAR 不同，本机有缓存时能蒙混过关，干净环境（CI）会报 `NAR hash mismatch`。
 
 ## 新增 / 升级一个软件
 
