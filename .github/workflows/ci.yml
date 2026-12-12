@@ -18,5 +18,6 @@ jobs:
             d="$(dirname "$f")"
             [ "$d" = "pkgs/_template" ] && continue
             echo "== $d =="
-            nix flake check "$d"
+            # 必须带 ./ 前缀：裸写 pkgs/<name> 会被当作注册表里的 flake 名而非本地路径
+            nix flake check "./$d"
           done
