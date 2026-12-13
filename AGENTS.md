@@ -51,8 +51,12 @@ scripts/new-pkg.sh              # 从模板新建包：./scripts/new-pkg.sh <nam
 - 每个子目录的 `flake.nix` 是独立可安装入口（额外提供 `default` package/app），
   与根 flake 共用同一份 `package.nix`；改打包逻辑只改 `package.nix` 一处。
 - `formatter` 为 `nixfmt-tree`（所以无参 `nix fmt` 格式化整棵树；普通 nixfmt 会读空 stdin 报错）。
+- unfree 包（如 `alma`，`meta.license = lib.licenses.unfree`）：根 `flake.nix` 的
+  `pkgsFor` 用 `config.allowUnfreePredicate = pkg: (pkg.pname or "") == "<name>"`
+  只对该 pname 放行，该包子 `flake.nix` 里也要同样加（`_template/flake.nix` 默认没有）；
+  新增 unfree 包时两处同步改。用户经 overlay 接入时，其自己 nixpkgs 配置也需同样放行。
 - 现有包：`example-hello`（`writeShellScriptBin` 示例，验证结构用，可删）、
-  `celemod`（官方 .deb 重打包，细节只看其 `pkgs/celemod/AGENTS.md`）。
+  `celemod`、`alma`（均为官方 .deb 重打包，细节只看各自 `pkgs/<name>/AGENTS.md`）。
 
 ## 接新包前先确认（缺哪项先问所有者，不要猜）
 
@@ -132,6 +136,8 @@ nix build .#<name> && nix flake check
    `GIO_EXTRA_MODULES`（前提是对应包在 buildInputs 里）。
 3. **dlopen 的库**：`strings <二进制> | grep '\.so'`，关注 ICU、OpenSSL、zlib 等运行时
    dlopen 的库；非 FHS 的系统上找不到系统路径，需在包装器里给 `LD_LIBRARY_PATH`。
+   注意：GUI 二进制可能 NEEDED 只有 libc（纯 Go/purego 等运行时 dlopen GTK/WebKit），
+   `readelf` 全绿照样起不来 GUI——GUI 重打包必须跑这条 strings 审计（见 `pkgs/alma/`）。
 4. **子进程继承**：被主程序拉起的外部工具（安装器、脚本、游戏本体等）继承包装环境。
    - 若子进程是 .NET 程序：评估 ICU 可用性；`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`
      可绕过 ICU 版本不兼容（nixpkgs 的 ICU 可能超出目标 .NET 版本支持范围，
@@ -144,7 +150,10 @@ nix build .#<name> && nix flake check
    （`gst-plugins-base/good`、`gst-libav` 等），`wrapGAppsHook3` 会写
    `GST_PLUGIN_SYSTEM_PATH`（前提是插件包在 buildInputs 里）。纯图片/文本界面可不加，
    但要意识到这是个缺口并在该包 AGENTS.md 里注明。
-6. **验证方法**：构建后看包装脚本实际注入了哪些变量；干净环境启动
+6. **桌面文件**：上游 `.desktop` 的 `Exec`/`Icon` 常写死 `/opt/<app>/...` 等 FHS 路径，
+   原样装到 store 后从应用菜单启动会报路径不存在（终端直跑命令不受影响）——
+   在 installPhase 把 `Exec` 改写为 `$out/bin/<mainProgram>`，图标路径同理检查。
+7. **验证方法**：构建后看包装脚本实际注入了哪些变量；干净环境启动
    （`env -u LD_LIBRARY_PATH -u NIX_LD_LIBRARY_PATH`，保留显示会话变量）；
    GUI 问题可看 WebKit 缓存目录是否有新缓存、网络进程 `/proc/<pid>/maps`
    是否加载了对应模块；修复前后用同一方法对比再下结论。
