@@ -118,6 +118,9 @@ stdenv.mkDerivation rec {
     ln -s $out/lib/alma/alma $out/bin/alma
     install -Dm644 usr/share/applications/alma.desktop \
       $out/share/applications/alma.desktop
+    # deb 自带桌面文件的 Exec 写死了 /opt/alma/alma，装到 store 后不存在，
+    # 必须改写为本包的实际路径，否则从应用菜单启动会报 Path does not exist
+    sed -i "s|/opt/alma/alma|$out/bin/alma|" $out/share/applications/alma.desktop
     install -Dm644 usr/share/icons/hicolor/512x512/apps/alma.png \
       $out/share/icons/hicolor/512x512/apps/alma.png
     runHook postInstall

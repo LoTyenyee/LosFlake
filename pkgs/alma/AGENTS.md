@@ -89,7 +89,14 @@ alma-server 自带 Node 运行时与 bun/uv/rtk/lark-cli 等工具，全部在�
   secrets stay unencrypted` 并降级明文保存——取决于桌面会话有无
   gnome-keyring/kwallet，不是本包问题。
 
-### 5. 自动更新在只读 store 里无法原地更新（已知缺口）
+### 5. 桌面入口 Exec 写死了 `/opt/alma/alma` —— 已在安装时改写
+
+deb 自带 `alma.desktop` 的 Exec 是上游 FHS 路径 `/opt/alma/alma`，原样安装后
+从应用菜单/walker 启动会报 `Path "/opt/alma/alma" does not exist`（终端直跑
+`alma` 命令不受影响）。`package.nix` 在 installPhase 用 sed 把 Exec 改写为
+`$out/bin/alma`。升级时若上游改了桌面文件写法，复核这一行是否仍匹配。
+
+### 6. 自动更新在只读 store 里无法原地更新（已知缺口）
 
 deb 内带 electron-builder 风格的 `app-update.yml`（updates.alma.now），
 但应用本身非 Electron；更新机制以实际上游为准。Nix store 只读，应用内
