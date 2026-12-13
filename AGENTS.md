@@ -19,6 +19,12 @@ lint 命令——构建 + `nix flake check` + 实际运行即验证（见验证�
 `pkgs/<name>/AGENTS.md`（必要时同步一份简短注释到其 `package.nix` 头部），
 只有上升为仓库级规律的经验才泛化后写进本文件。
 
+## Setup 前提
+
+- 已安装 Nix 且启用 flakes：`experimental-features = nix-command flakes`
+  （见根 `README.md` 的安装/使用一节）；本仓库无其他语言工具链的全局前提，
+  具体工具链随各包的 `package.nix` 声明。
+
 ## 目录结构
 
 ```
