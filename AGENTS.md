@@ -2,8 +2,9 @@
 
 这是一个个人维护的 flake 软件合辑仓库：一个总仓库收录多个各自 flake
 化的软件，根目录本身即总 flake（`github:LoTyenyee/LosFlake`）。
-本文件只写**仓库整体的流程与规则**，供代理动手前阅读；
-单个软件的具体信息不写在这里，按下方文档分工归档。
+本文件只写**仓库级流程与规则**，供代理动手前阅读；单个软件的具体信息
+不写在这里，按下方文档分工归档。本仓库没有独立测试套件、typecheck 或
+lint 命令——构建 + `nix flake check` + 实际运行即验证（见验证命令）。
 
 ## 文档分工（先分清写到哪里）
 
@@ -23,14 +24,38 @@
 ```
 flake.nix / flake.lock          # 总入口：packagePaths 注册表聚合所有包
 pkgs/
-  _template/{package.nix,flake.nix}   # 新包模板，不参与构建
+  _template/{package.nix,flake.nix,AGENTS.md}  # 新包模板，不参与构建（CI 跳过）
   <name>/package.nix            # 打包文件（callPackage 风格）
   <name>/flake.nix              # 独立子 flake，可单独安装（?dir=pkgs/<name>）
   <name>/flake.lock             # 子 flake 的 lock，必须提交（与根 lock 同步）
   <name>/AGENTS.md              # 该软件的说明与已知问题（给代理看，见文档分工）
 scripts/new-pkg.sh              # 从模板新建包：./scripts/new-pkg.sh <name>
-.github/workflows/ci.yml        # push 时 nix flake check（根 + 各子 flake）
+.github/workflows/ci.yml        # push 到 main / PR 时 check（根 + 各子 flake）
 ```
+
+## 架构（根 flake 如何聚合各包）
+
+- 唯一注册表是根 `flake.nix` 的 `packagePaths`：`name = ./pkgs/<name>/package.nix;`，
+  name 必须与目录名、子 flake 的 package 名一致，否则 `nix run .#<name>` 找不到。
+- 根 flake 对四系统（x86_64/aarch64 × linux/darwin）都用 `pkgs.callPackage` 构建
+  注册表里全部包，产出 `packages`、`apps`（靠 `lib.getExe` + `meta.mainProgram`）、
+  `overlays.default`（用 overlay 的 `final.callPackage`）三份镜像。
+- `checks` 会按 `meta.platforms` 过滤当前系统不支持的包；但子 flake 没有这层
+  过滤——平台受限的包在别的系统上单独装可能直接构建失败，这是已知现状、非 bug。
+- 每个子目录的 `flake.nix` 是独立可安装入口（额外提供 `default` package/app），
+  与根 flake 共用同一份 `package.nix`；改打包逻辑只改 `package.nix` 一处。
+- `formatter` 为 `nixfmt-tree`（所以无参 `nix fmt` 格式化整棵树；普通 nixfmt 会读空 stdin 报错）。
+- 现有包：`example-hello`（`writeShellScriptBin` 示例，验证结构用，可删）、
+  `celemod`（官方 .deb 重打包，细节只看其 `pkgs/celemod/AGENTS.md`）。
+
+## 接新包前先确认（缺哪项先问所有者，不要猜）
+
+1. 上游：repo / Release 页链接、要固定的版本、许可证（决定 `meta.license`）。
+2. 产物形态：源码构建还是官方二进制（.deb/AppImage/tarball）？源码构建需要哪些
+   工具链（Rust/Go/Node…）与网络访问策略（本仓库无 vendoring 先例，先确认）。
+3. 平台与架构：上游产物覆盖哪些 arch/OS → 决定 `meta.platforms`，宁缺勿假装支持。
+4. 入口：可执行文件名（`meta.mainProgram`）、是否 GUI、是否需要桌面文件/图标。
+5. 运行时依赖：GUI/WebKit/.NET/dlopen 子进程等见下方审计清单，动手时逐项过。
 
 ## 铁律
 
@@ -57,10 +82,10 @@ scripts/new-pkg.sh              # 从模板新建包：./scripts/new-pkg.sh <nam
 新增：
 
 ```bash
-./scripts/new-pkg.sh <name>              # 生成 pkgs/<name>/{package.nix,flake.nix}
-# 1. 编辑 pkgs/<name>/package.nix（规范见下）
+./scripts/new-pkg.sh <name>              # 生成 pkgs/<name>/{package.nix,flake.nix,AGENTS.md}
+# 1. 编辑 pkgs/<name>/package.nix（规范见下，细节只写该包 AGENTS.md/头部注释）
 # 2. 根 flake.nix 的 packagePaths 里加一行：<name> = ./pkgs/<name>/package.nix;
-# 3. 写 pkgs/<name>/AGENTS.md（该包的全部专属信息）
+# 3. 完善 pkgs/<name>/AGENTS.md（模板骨架已生成，填该包的全部专属信息）
 # 4. 根 README.md 收录表加一行（仅名称、一句话说明、链接到其 AGENTS.md）
 # 5. 子 flake lock：cp flake.lock pkgs/<name>/flake.lock
 git add -A
@@ -78,7 +103,8 @@ nix build .#<name> && nix flake check
 - `package.nix` 用 `callPackage` 风格：依赖写成函数参数由 nixpkgs 自动注入。
 - 获取 hash：先填预期值，`nix build` 报错里会给出正确的 `sha256-...`，复制回去即可；
   二进制包用 `fetchurl` + `hash`，无构建系统时可用 `writeShellScriptBin` / 解包路径。
-- **必须有 `meta.mainProgram`**，根 flake 的 `apps` 靠它生成（`nix run` 入口）。
+- **必须有 `meta.mainProgram`**，根 flake 的 `apps` 靠它生成（`nix run` 入口）；
+  例外：`writeShellScriptBin` 会自动写入同名 mainProgram（见 example-hello）。
 - 平台受限的包必须写 `meta.platforms`（如 `[ "x86_64-linux" ]`）：
   根 flake 的 `checks` 会按它过滤，不在支持平台上构建；上游无对应平台产物时不要假装支持。
 - 优先源码构建；确实成本过高（nightly 工具链、复杂前端构建链等）时允许重打包官方二进制
@@ -120,14 +146,17 @@ nix build .#<name> && nix flake check
 ## 验证命令
 
 ```bash
-nix fmt                                   # 格式化整棵树（formatter = nixfmt-tree）
-nix flake check                           # 根 check（当前平台支持的包）
-nix build .#<name> && ./result/bin/<mainProgram>
-nix build ./pkgs/<name>#<name>            # 子 flake 独立验证
-ldd result/bin/.<wrapped-bin> | grep "not found"   # 应为空
+git add -A && nix fmt                      # 先 add 再跑 nix；formatter = nixfmt-tree 格式化整棵树
+nix flake check                            # 根 check（当前系统 + meta.platforms 允许的包，已验证）
+nix build .#<name> && ./result/bin/<mainProgram>   # 单包构建并实跑（GUI 包至少看能否启动到主界面）
+rm -f result                               # 构建产物用完删除，不要提交（或用 nix build -o /tmp/<name> 避开）
+nix flake check ./pkgs/<name>              # 子 flake 独立验证；必须带 ./ 前缀，裸路径会被当注册表名
+ldd result/bin/.<wrapped-bin> | grep "not found"   # 应为空（重打包 GUI 包另过下方审计清单）
 ```
 
-CI 在 GitHub 上跑同样的根 check + 每个子 flake 的 check；本地改完以上命令至少过一遍。
+无单测/typecheck/lint 命令，不要编造；冒烟验证就是构建 + 运行。CI（`.github/workflows/ci.yml`）
+在 push 到 main / PR 时跑同样的根 check，并逐个对子 flake 跑 `nix flake check "./pkgs/<name>"`（跳过 `_template`）。
+本地改完以上命令至少过一遍。
 
 ## 提交约定
 
