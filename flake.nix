@@ -22,10 +22,17 @@
       packagePaths = {
         example-hello = ./pkgs/example-hello/package.nix;
         celemod = ./pkgs/celemod/package.nix;
+        alma = ./pkgs/alma/package.nix;
         # foo = ./pkgs/foo/package.nix;
       };
 
-      pkgsFor = system: import nixpkgs { inherit system; };
+      # alma 是专有软件（unfree license），仅对它放行；其余包不受影响
+      pkgsFor =
+        system:
+        import nixpkgs {
+          inherit system;
+          config.allowUnfreePredicate = pkg: (pkg.pname or "") == "alma";
+        };
 
       mkPackages = system: pkgs: nixpkgs.lib.mapAttrs (_: path: pkgs.callPackage path { }) packagePaths;
 

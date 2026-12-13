@@ -14,6 +14,7 @@
 | 名称 | 说明 | 详情 |
 | --- | --- | --- |
 | `celemod` | CeleMod — Celeste 的替代 Mod 管理器（仅 x86_64-linux） | [pkgs/celemod/AGENTS.md](pkgs/celemod/AGENTS.md) |
+| `alma` | Alma — AI 助手桌面应用（官方 .deb 重打包，仅 x86_64-linux） | [pkgs/alma/AGENTS.md](pkgs/alma/AGENTS.md) |
 | `example-hello` | 示例包：验证总仓结构，收录真实软件后可删除 | [pkgs/example-hello/AGENTS.md](pkgs/example-hello/AGENTS.md) |
 
 ## 安装 / 使用
