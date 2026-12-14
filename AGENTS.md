@@ -103,14 +103,51 @@ nix fmt
 nix build .#<name> && nix flake check
 ```
 
-升级已有包：改 `version` 与 `hash`（hash 可查上游 Release 页的官方 sha256，
-或先填构建报错给出的 `sha256-...`），同步更新该包 AGENTS.md 中的版本说明；
-根 README 如版本号有体现一并更新。通用规则（注册表、lock 同步、格式化、
-验证）与新增时相同，不要把该包的升级细节写进根文档。
+升级已有包：改 `upstreamVersion`（存量包仍是 `version`）与 `hash`，并把
+`pkgRevision` 重置为 1（hash 可查上游 Release 页的官方 sha256，或先填构建报错
+给出的 `sha256-...`）；同步更新该包 AGENTS.md 中的版本说明；
+根 README 如版本号有体现一并更新。版本号各层的写法见「版本号约定」。
+通用规则（注册表、lock 同步、格式化、验证）与新增时相同，
+该包的升级细节写进它的 `AGENTS.md`。
+
+## 版本号约定
+
+一个包涉及两层版本：**上游发布版本**（`upstreamVersion`）与**本地打包修订**（`pkgRevision`）。
+按下面四种情形各写各的位置：
+
+1. **日常打包 / 同一上游版本改动打包逻辑**：`version` 写上游版本（如 `0.4.2685`），
+   本地修订记在 git——用 commit message `<pkg>: <上游版本> (<改了什么>)`，
+   需要精确复现时用 `nix run github:LoTyenyee/LosFlake/<commit>#<name>` 或打 tag。
+   `version` 保持与上游一致，src 的 URL/rev 由它派生，`meta` 也据此反映所包的上游版本。
+2. **同一上游版本需要在 `version` 里体现重打包**（要让 `nix search` / `nix-env -u`
+   看见本地修订时）：用双字段骨架
+
+   ```nix
+   upstreamVersion = "0.4.2685";
+   pkgRevision = 1;      # 同一上游版本二次打包才 +1；升级上游版本时重置为 1
+   version = upstreamVersion
+     + lib.optionalString (pkgRevision > 1) "-r${toString pkgRevision}";
+   ```
+
+   后缀采用 `-rN`（`0.4.2685-r2`）：字母开头的后缀与上游可能发布的点号补丁
+   （`0.4.2685.1`）互不冲突，排序上「高于本上游版本、低于下一个上游版本」，
+   可用 `nix eval --impure --json --expr 'builtins.compareVersions "0.4.2685-r1" "0.4.2685"'` 自查。
+   `src` 的 URL/rev 只吃 `upstreamVersion`。默认 `pkgRevision = 1` 时 `version` 等于上游版本。
+3. **同一上游版本的两种构建变体要并存**（关更新版 / 带补丁版 / 不同依赖集）：
+   把差异做成函数参数（如 `enableUpdateFeed ? false`），用 `pkg.override { … }` 取另一份；
+   `version` 不变，`packagePaths` 仍只注册一个名字。
+4. **两个上游版本要并存**：各占一个目录与注册名（`pkgs/alma/`、`pkgs/alma-0.4.2642/`），
+   两边 `version` 分别写各自的上游版本；`pname` 与主包保持一致（unfree predicate、
+   桌面入口、`meta.mainProgram` 都按 pname/name 判断）。
+
+新包用 `pkgs/_template/package.nix` 的双字段骨架起步；各包 `AGENTS.md` 里记一行当前状态
+（如 `上游 0.4.2685（本地修订 r1）`）。存量包直接写 `version = "<上游版本>"` 即等价于 `pkgRevision = 1`，
+下次改动该包时再切到双字段写法。
 
 ## 打包规范
 
 - `package.nix` 用 `callPackage` 风格：依赖写成函数参数由 nixpkgs 自动注入。
+- 版本号与本地修订的写法见上节「版本号约定」。
 - 获取 hash：先填预期值，`nix build` 报错里会给出正确的 `sha256-...`，复制回去即可；
   二进制包用 `fetchurl` + `hash`，无构建系统时可用 `writeShellScriptBin` / 解包路径。
 - **必须有 `meta.mainProgram`**，根 flake 的 `apps` 靠它生成（`nix run` 入口）；

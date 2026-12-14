@@ -18,7 +18,8 @@ done
 cat <<EOF
 已创建 $dest/{package.nix,flake.nix,AGENTS.md}
 接下来手动完成:
-  1. 编辑 pkgs/$name/package.nix：填 src / hash / 构建依赖 / installPhase / meta
+  1. 编辑 pkgs/$name/package.nix：填 upstreamVersion（+ pkgRevision 按需递增）/ src / hash
+     / 构建依赖 / installPhase / meta（版本号写法见根 AGENTS.md「版本号约定」）
   2. 在根 flake.nix 的 packagePaths 里加一行:
        $name = ./pkgs/$name/package.nix;
   3. 完善 pkgs/$name/AGENTS.md（该包的说明与已知问题），并在根 README 收录表加一行链接
