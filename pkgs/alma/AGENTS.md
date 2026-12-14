@@ -67,9 +67,13 @@ libgtk-3、libayatana-appindicator3、libavcodec 等已加载，`alma-server`
 子进程正常拉起并建库。日志里 “main thread was blocked / frame took …”
 是 mygo 的慢帧诊断输出，不是崩溃。
 
-0.4.2685 的构建只做了静态复核（dlopen 清单、NEEDED/ldd 全绿）与
-「不改变布局」确认；GUI 启动需重启 Alma 本体，此外部会话里没法做（单实例守卫
-会让第二个进程直接退出），下次重启新版时补一次 `/proc/<pid>/maps` 实看。
+0.4.2685 实测（2026-12-14，退出旧实例后用本包构建启动）：Hyprland 窗口列表出现
+`class: alma`，`/proc/<pid>/maps` 里 libgtk-3 / libayatana-appindicator3 / libavcodec /
+libsecret / libepoxy 已加载，`alma-server/go/alma-server` 子进程正常拉起；
+`strace -f -e trace=connect` 跟 95 s，连接只有 `127.0.0.1:23001`（自带服务）、
+`443`（relay/analytics）与 `53`，**无任何对更新 feed / 端点的请求**，
+`~/.cache/alma-native-updater` 也未新增目录。WebKit 库未出现在 maps：主界面是
+mygo 原生渲染，webkit 仅在内置浏览器/网页页面时按需加载，不代表问题。
 
 ### 2. WebKit 的图片/媒体/GIO 环境变量靠包装器手动补
 
@@ -129,6 +133,11 @@ Linux 官方包自带一套 native 更新（非 Electron 的 electron-builder �
 已知副作用：关闭后「检查更新」菜单项也会失败（feed 与端点都指向本机），属预期；
 版本升级走本仓库改 `upstreamVersion`/`hash`。若某天上游把检查逻辑挪进
 `alma-server`，上面的断言会失败，届时按同样思路给对应二进制补一步。
+
+运行时观察（0.4.2685）：启动后 95 s 内没有任何对 feed 的连接尝试，说明 Linux
+构建的自动检查可能本来就受「packaged 构建」判定限制（字符串里就有
+`Auto-update is only available on packaged macOS & Windows builds`），
+之前的 300 MB 下载多半来自窗口里的手动「下载」；本包的补丁按下断处理，两种情形通吃。
 
 ## 验证要点（每次升级后）
 
