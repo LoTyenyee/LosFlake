@@ -3,9 +3,14 @@
 #
 # 打包方式：重打包官方 .deb（linux-amd64），不是源码构建——上游只发布二进制，
 #         仓库无源码、无 LICENSE（闭源），见 pkgs/alma/AGENTS.md。
-# 当前版本见下方 version；升级只需改 version 与 hash
+# 当前版本见下方 upstreamVersion；升级只需改 upstreamVersion 与 hash
 # （Release 页每个 asset 都附官方 sha256，可直接转成 SRI 使用）。
 # 注：上游版本更新极频繁（已 3000+ 个 release），以本文件锁定的版本为准。
+#
+# 默认关闭应用内更新（enableUpdateFeed = false，见下方 installPhase 与
+# pkgs/alma/AGENTS.md 第 6 节）：Linux 构建的自动更新会把整包 .deb 下到
+# ~/.cache/alma-native-updater 再尝试用提权 dpkg 安装，在 store 布局下必然失败。
+# 需要恢复上游行为：alma.override { enableUpdateFeed = true; }。
 #
 # 与一般 Electron 应用不同，Alma 的 GUI 是原生 Go 程序（mygo 框架），通过
 # purego 在运行时 dlopen GTK3/WebKitGTK 等库，主二进制的 NEEDED 只有 libc，
@@ -23,6 +28,7 @@
   wrapGAppsHook3,
   makeWrapper,
   dpkg,
+  perl, # 安装阶段对主二进制做等长字节替换（关闭更新端点）
   # 运行时 dlopen 的库（strings <主二进制> 审计，见 postFixup 的 LD_LIBRARY_PATH）
   gtk3,
   webkitgtk_4_1,
@@ -50,15 +56,24 @@
   dconf, # dconf settings backend
   gst_all_1, # WebKit 媒体插件（GST_PLUGIN_SYSTEM_PATH）
   xdg-utils, # 子进程用的 xdg-open
+  # 默认关闭应用内更新；true 恢复上游的自动检查/下载行为（见 AGENTS.md 第 6 节）
+  enableUpdateFeed ? false,
 }:
 
-stdenv.mkDerivation rec {
+stdenv.mkDerivation (finalAttrs: {
   pname = "alma";
-  version = "0.4.2642";
+
+  # 版本号约定见根 AGENTS.md「版本号约定」：upstreamVersion 供 src 与官方版本对齐，
+  # pkgRevision 仅在同一个上游版本重打包时递增（升级上游版本时重置为 1）。
+  upstreamVersion = "0.4.2685";
+  pkgRevision = 1;
+  version =
+    finalAttrs.upstreamVersion
+    + lib.optionalString (finalAttrs.pkgRevision > 1) "-r${toString finalAttrs.pkgRevision}";
 
   src = fetchurl {
-    url = "https://github.com/yetone/alma-releases/releases/download/v${version}/alma-${version}-linux-amd64.deb";
-    hash = "sha256-0an/4FuqFMZsDh6Zio64OnJ8Xf9YCgKkqcZCIxkMXIE="; # 官方 sha256 d1a9ffe0…c81 转 SRI
+    url = "https://github.com/yetone/alma-releases/releases/download/v${finalAttrs.upstreamVersion}/alma-${finalAttrs.upstreamVersion}-linux-amd64.deb";
+    hash = "sha256-OJV8QwerUdDogV5SuWqcd92UH4Y3VI2Y6ZfCbs2elwQ="; # 官方 sha256 38957c43…9704 转 SRI
   };
 
   nativeBuildInputs = [
@@ -66,6 +81,7 @@ stdenv.mkDerivation rec {
     wrapGAppsHook3
     makeWrapper
     dpkg
+    perl # installPhase 里对主二进制做等长字节替换
   ];
 
   buildInputs = [
@@ -123,6 +139,33 @@ stdenv.mkDerivation rec {
     sed -i "s|/opt/alma/alma|$out/bin/alma|" $out/share/applications/alma.desktop
     install -Dm644 usr/share/icons/hicolor/512x512/apps/alma.png \
       $out/share/icons/hicolor/512x512/apps/alma.png
+
+    ${lib.optionalString (!enableUpdateFeed) ''
+      # 关闭应用内自动检查/下载更新（机制与验证步骤见 pkgs/alma/AGENTS.md 第 6 节）
+      # (1) feed 配置指向本机无监听端口：检查请求直接失败，不再下载 300 MB 整包
+      substituteInPlace $out/lib/alma/app-update.yml \
+        --replace-fail "url: 'https://updates.alma.now/'" "url: 'http://127.0.0.1:9/'"
+      # (2) 主二进制里硬编码的 native 更新端点也一并失效，不依赖 (1) 是否被上游
+      #     改成回退路径；等长字节替换（26 字节），原地改写不改变文件大小
+      endpoint='https://updates.alma.now/n'
+      count=$(grep -ao "$endpoint" $out/lib/alma/alma | wc -l)
+      if [ "$count" -ne 1 ]; then
+        echo "更新端点串出现 $count 次（预期 1 次），请复核关闭更新的补丁" >&2
+        exit 1
+      fi
+      before=$(stat -c%s $out/lib/alma/alma)
+      perl -0777 -pi -e 's|https://updates\.alma\.now/n|http://127.0.0.1:9/disable|g' $out/lib/alma/alma
+      after=$(stat -c%s $out/lib/alma/alma)
+      if [ "$before" != "$after" ]; then
+        echo "二进制补丁改变了文件大小（$before → $after）" >&2
+        exit 1
+      fi
+      if grep -aq 'updates.alma.now' $out/lib/alma/alma; then
+        echo "主二进制里仍留有 updates.alma.now，补丁未生效" >&2
+        exit 1
+      fi
+    ''}
+
     runHook postInstall
   '';
 
@@ -172,4 +215,4 @@ stdenv.mkDerivation rec {
     mainProgram = "alma";
     platforms = [ "x86_64-linux" ];
   };
-}
+})
